@@ -261,7 +261,6 @@ func BackupContainer(b BackupConfig, ctr container.Summary) error {
 
 				log.Printf("removing uncompressed backup %s\n", target_file)
 				os.Remove(target_file)
-
 			}
 
 			if b.S3Enable {
@@ -309,6 +308,6 @@ func main() {
 
 	if bk_config.S3Enable {
 		log.Println("cleaning backup path because of S3Enabled=true")
-		os.Remove(bk_config.Path)
+		os.RemoveAll(bk_config.Path)
 	}
 }
