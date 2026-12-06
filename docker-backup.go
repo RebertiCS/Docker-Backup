@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/tar"
+	"compress/gzip"
 	"context"
 	"fmt"
 	"io"
@@ -123,7 +124,7 @@ func (b BackupConfig) UploadFile(src, dest string) error {
 			Bucket: aws.String(b.S3Bucket),
 			Key:    aws.String(dest),
 			Body:   file,
-			ContentType: aws.String("application/tar"),
+			ContentType: aws.String("application/gzip"),
 		})
 	}
 
@@ -137,7 +138,7 @@ func (b BackupConfig) Close() {
 
 // Code From https://golangdocs.com/tar-gzip-in-golang
 func Tar(source, target string) error {
-    tarfile, err := os.Create(target)
+    tarfile, err := os.OpenFile(target, os.O_CREATE|os.O_RDWR, 0600)
     if err != nil {
         return err
     }
@@ -188,6 +189,29 @@ func Tar(source, target string) error {
         })
 }
 
+func Gzip(source, target string) error {
+    reader, err := os.Open(source)
+    if err != nil {
+        return err
+    }
+
+    filename := filepath.Base(source)
+    writer, err := os.Create(target)
+
+    if err != nil {
+        return err
+    }
+    defer writer.Close()
+
+    archiver := gzip.NewWriter(writer)
+    archiver.Name = filename
+    defer archiver.Close()
+
+    _, err = io.Copy(archiver, reader)
+
+    return err
+}
+
 func BackupContainer(b BackupConfig, ctr container.Summary) error {
 	if len(ctr.Mounts) == 0 {
 		log.Printf("no mounts found for %s\n", ctr.ID)
@@ -212,6 +236,12 @@ func BackupContainer(b BackupConfig, ctr container.Summary) error {
 			volume_name = mnt.Name
 		}
 
+		err := os.MkdirAll(fmt.Sprintf("%s/%s", b.Path, ctr.Names[0]), 0600)
+
+		if err != nil {
+			log.Fatalln(err)
+		}
+
 		if mnt.RW && mnt.Type == mount.TypeVolume {
 			file_name := fmt.Sprintf("%s-%s.tar", time.Now().Format("2006-02-01"), volume_name)
 			target_file := fmt.Sprintf("%s%s/%s", b.Path, ctr.Names[0], file_name)
@@ -222,9 +252,23 @@ func BackupContainer(b BackupConfig, ctr container.Summary) error {
 
 			if err != nil {
 				log.Printf("failed to create backup: %v\n", err)
-			} else if b.S3Enable {
+			} else {
+				compressed_file := target_file + ".gz"
+				file_name += ".gz"
+
+				log.Printf("archiving backup %s with gzip", target_file)
+				Gzip(target_file, compressed_file)
+
+				log.Printf("removing uncompressed backup %s\n", target_file)
+				os.Remove(target_file)
+
+			}
+
+			if b.S3Enable {
+				compressed_file := target_file + ".gz"
+
 				bucket_key := fmt.Sprintf("%s%s/%s", b.S3Path, ctr.Names[0], file_name)
-				b.UploadFile(target_file, bucket_key)
+				b.UploadFile(compressed_file, bucket_key)
 			}
 		}
 	}
@@ -261,5 +305,10 @@ func main() {
 		if err != nil {
 			log.Fatalf("failed backup for container [%s]: %v\n", ctr.ID, err)
 		}
+	}
+
+	if bk_config.S3Enable {
+		log.Println("cleaning backup path because of S3Enabled=true")
+		os.Remove(bk_config.Path)
 	}
 }

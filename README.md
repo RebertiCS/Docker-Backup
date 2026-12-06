@@ -51,6 +51,8 @@ S3_ENABLED="<true|false>"
 ```
 
 #### S3 Upload
+Uploads backup files to S3 and clears backup files afterword.
+
 Only needed when `S3_ENABLED=true`
 ``` bash
 S3_BUCKET="<BUCKET_NAME>"
