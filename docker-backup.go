@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"os"
 	"strings"
+	"time"
 
+	"github.com/walle/targz"
 	"github.com/joho/godotenv"
-
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 )
@@ -72,16 +74,20 @@ func BackupContainer(b BackupConfig, ctr container.Summary) error {
 
 	log.Printf("stopping container: %s\n", ctr.ID)
 
-	_, stop_err := b.Cli.ContainerPause(b.Context, ctr.ID, client.ContainerPauseOptions{})
+	b.Cli.ContainerPause(b.Context, ctr.ID, client.ContainerPauseOptions{})
 
-	if stop_err != nil {
-		return stop_err
-	}
-
-	// Backup itself
 	for _, mount := range ctr.Mounts {
 		if mount.RW {
-			log.Println(mount)
+			file_name := fmt.Sprintf("%s-%s.tar.gz", time.Now().Format("2006-02-01"), mount.Name)
+			target_file := fmt.Sprintf("%s/%s/%s", b.Path, ctr.Names[0], file_name)
+
+			log.Printf("creating backup: container: %s, volume: %s, source_path: %s, target: %s\n", ctr.Names[0], mount.Name, mount.Source, target_file)
+
+			err := targz.Compress(mount.Source, target_file)
+
+			if err != nil {
+				log.Printf("failed to create backup: %v\n", err)
+			}
 		}
 	}
 
