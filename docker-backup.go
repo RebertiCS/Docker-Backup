@@ -8,6 +8,7 @@ import (
 	"strings"
 	"strconv"
 	"time"
+	"path"
 
 	"github.com/walle/targz"
 	"github.com/joho/godotenv"
@@ -142,11 +143,23 @@ func BackupContainer(b BackupConfig, ctr container.Summary) error {
 	b.Cli.ContainerPause(b.Context, ctr.ID, client.ContainerPauseOptions{})
 
 	for _, mount := range ctr.Mounts {
+		if len(mount.Source) == 0 {
+			continue
+		}
+
+		var volume_name string
+
+		if len(mount.Name) == 0 {
+			volume_name = path.Base(mount.Source)
+		} else {
+			volume_name = mount.Name
+		}
+
 		if mount.RW {
-			file_name := fmt.Sprintf("%s-%s.tar.gz", time.Now().Format("2006-02-01"), mount.Name)
+			file_name := fmt.Sprintf("%s-%s.tar.gz", time.Now().Format("2006-02-01"), volume_name)
 			target_file := fmt.Sprintf("%s%s/%s", b.Path, ctr.Names[0], file_name)
 
-			log.Printf("creating backup: container: %s, volume: %s, source_path: %s, dest_file: %s\n", ctr.Names[0], mount.Name, mount.Source, target_file)
+			log.Printf("creating backup: container: %s, volume: %s, source_path: %s, dest_file: %s\n", ctr.Names[0], volume_name, mount.Source, target_file)
 
 			err := targz.Compress(mount.Source, target_file)
 
