@@ -13,6 +13,7 @@ import (
 	"github.com/walle/targz"
 	"github.com/joho/godotenv"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -142,26 +143,26 @@ func BackupContainer(b BackupConfig, ctr container.Summary) error {
 
 	b.Cli.ContainerPause(b.Context, ctr.ID, client.ContainerPauseOptions{})
 
-	for _, mount := range ctr.Mounts {
-		if len(mount.Source) == 0 {
+	for _, mnt := range ctr.Mounts {
+		if len(mnt.Source) == 0 {
 			continue
 		}
 
 		var volume_name string
 
-		if len(mount.Name) == 0 {
-			volume_name = path.Base(mount.Source)
+		if len(mnt.Name) == 0 {
+			volume_name = path.Base(mnt.Source)
 		} else {
-			volume_name = mount.Name
+			volume_name = mnt.Name
 		}
 
-		if mount.RW {
+		if mnt.RW && mnt.Type == mount.TypeVolume {
 			file_name := fmt.Sprintf("%s-%s.tar.gz", time.Now().Format("2006-02-01"), volume_name)
 			target_file := fmt.Sprintf("%s%s/%s", b.Path, ctr.Names[0], file_name)
 
-			log.Printf("creating backup: container: %s, volume: %s, source_path: %s, dest_file: %s\n", ctr.Names[0], volume_name, mount.Source, target_file)
+			log.Printf("creating backup: container: %s, volume: %s, source_path: %s, dest_file: %s\n", ctr.Names[0], volume_name, mnt.Source, target_file)
 
-			err := targz.Compress(mount.Source, target_file)
+			err := targz.Compress(mnt.Source, target_file)
 
 			if err != nil {
 				log.Printf("failed to create backup: %v\n", err)
