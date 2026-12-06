@@ -165,9 +165,7 @@ func BackupContainer(b BackupConfig, ctr container.Summary) error {
 
 			if err != nil {
 				log.Printf("failed to create backup: %v\n", err)
-			}
-
-			if b.S3Enable {
+			} else if b.S3Enable {
 				bucket_key := fmt.Sprintf("%s%s/%s", b.S3Path, ctr.Names[0], file_name)
 				b.UploadFile(target_file, bucket_key)
 			}
