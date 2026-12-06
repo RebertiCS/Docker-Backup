@@ -221,7 +221,7 @@ func BackupContainer(b BackupConfig, ctr container.Summary) error {
 
 	log.Printf("stopping container: %s\n", ctr.ID)
 
-	b.Cli.ContainerPause(b.Context, ctr.ID, client.ContainerPauseOptions{})
+	b.Cli.ContainerStop(b.Context, ctr.ID, client.ContainerStopOptions{})
 
 	for _, mnt := range ctr.Mounts {
 		if len(mnt.Source) == 0 {
@@ -274,7 +274,7 @@ func BackupContainer(b BackupConfig, ctr container.Summary) error {
 
 	log.Printf("starting container: %s", ctr.ID)
 
-	_, start_err := b.Cli.ContainerUnpause(b.Context, ctr.ID, client.ContainerUnpauseOptions{})
+	_, start_err := b.Cli.ContainerStart(b.Context, ctr.ID, client.ContainerStartOptions{})
 
 	if start_err != nil {
 		b.Cli.ContainerStart(b.Context, ctr.ID, client.ContainerStartOptions{})
