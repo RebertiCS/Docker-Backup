@@ -1,16 +1,18 @@
 package main
 
 import (
+	"archive/tar"
 	"context"
 	"fmt"
+	"io"
 	"log"
 	"os"
-	"strings"
-	"strconv"
-	"time"
 	"path"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
 
-	"github.com/walle/targz"
 	"github.com/joho/godotenv"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
@@ -121,7 +123,7 @@ func (b BackupConfig) UploadFile(src, dest string) error {
 			Bucket: aws.String(b.S3Bucket),
 			Key:    aws.String(dest),
 			Body:   file,
-			ContentType: aws.String("application/gzip"),
+			ContentType: aws.String("application/tar"),
 		})
 	}
 
@@ -130,6 +132,60 @@ func (b BackupConfig) UploadFile(src, dest string) error {
 
 func (b BackupConfig) Close() {
 	b.Cli.Close()
+}
+
+
+// Code From https://golangdocs.com/tar-gzip-in-golang
+func Tar(source, target string) error {
+    tarfile, err := os.Create(target)
+    if err != nil {
+        return err
+    }
+    defer tarfile.Close()
+
+    tarball := tar.NewWriter(tarfile)
+    defer tarball.Close()
+
+    info, err := os.Stat(source)
+    if err != nil {
+        return nil
+    }
+
+    var baseDir string
+    if info.IsDir() {
+        baseDir = filepath.Base(source)
+    }
+
+    return filepath.Walk(source,
+        func(path string, info os.FileInfo, err error) error {
+            if err != nil {
+                return err
+            }
+            header, err := tar.FileInfoHeader(info, info.Name())
+            if err != nil {
+                return err
+            }
+
+            if baseDir != "" {
+                header.Name = filepath.Join(baseDir, strings.TrimPrefix(path, source))
+            }
+
+            if err := tarball.WriteHeader(header); err != nil {
+                return err
+            }
+
+            if info.IsDir() {
+                return nil
+            }
+
+            file, err := os.Open(path)
+            if err != nil {
+                return err
+            }
+            defer file.Close()
+            _, err = io.Copy(tarball, file)
+            return err
+        })
 }
 
 func BackupContainer(b BackupConfig, ctr container.Summary) error {
@@ -157,12 +213,12 @@ func BackupContainer(b BackupConfig, ctr container.Summary) error {
 		}
 
 		if mnt.RW && mnt.Type == mount.TypeVolume {
-			file_name := fmt.Sprintf("%s-%s.tar.gz", time.Now().Format("2006-02-01"), volume_name)
+			file_name := fmt.Sprintf("%s-%s.tar", time.Now().Format("2006-02-01"), volume_name)
 			target_file := fmt.Sprintf("%s%s/%s", b.Path, ctr.Names[0], file_name)
 
 			log.Printf("creating backup: container: %s, volume: %s, source_path: %s, dest_file: %s\n", ctr.Names[0], volume_name, mnt.Source, target_file)
 
-			err := targz.Compress(mnt.Source, target_file)
+			err := Tar(mnt.Source, target_file)
 
 			if err != nil {
 				log.Printf("failed to create backup: %v\n", err)
