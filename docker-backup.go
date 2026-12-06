@@ -243,7 +243,7 @@ func BackupContainer(b BackupConfig, ctr container.Summary) error {
 		}
 
 		if mnt.RW && mnt.Type == mount.TypeVolume {
-			file_name := fmt.Sprintf("%s-%s.tar", time.Now().Format("2006-02-01"), volume_name)
+			file_name := fmt.Sprintf("%s-%s.tar", time.Now().Format("2006-01-02"), volume_name)
 			target_file := fmt.Sprintf("%s%s/%s", b.Path, ctr.Names[0], file_name)
 
 			log.Printf("creating backup: container: %s, volume: %s, source_path: %s, dest_file: %s\n", ctr.Names[0], volume_name, mnt.Source, target_file)
