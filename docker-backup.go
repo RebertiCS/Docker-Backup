@@ -7,12 +7,17 @@ import (
 	"strings"
 
 	"github.com/joho/godotenv"
+
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 )
 
 type BackupConfig struct {
 	Path string
 	Containers []string
+
+	Cli client.APIClient
+	Context context.Context
 }
 
 func (b BackupConfig) Create() BackupConfig {
@@ -22,8 +27,73 @@ func (b BackupConfig) Create() BackupConfig {
 
 	b.Path = os.Getenv("BACKUP_PATH")
 	b.Containers = strings.Split(os.Getenv("CONTAINER_LIST"), ",")
+	b.Context = context.Background()
+
+	cli, err := client.New(
+		client.FromEnv,
+		client.WithUserAgent("docker-backup/0.1.0"),
+	)
+
+	if err != nil {
+		log.Fatalf("failed to initialize docker client: %v\n", err)
+	}
+
+	b.Cli = cli
 
 	return b
+}
+
+
+func (b BackupConfig) GetContainers() client.ContainerListResult {
+	filters := make(client.Filters).Add("name", b.Containers...)
+
+	result, err := b.Cli.ContainerList(b.Context, client.ContainerListOptions{
+		All: true,
+		Filters: filters,
+	})
+
+	if err != nil {
+		log.Fatalln(err)
+	}
+
+	return result
+}
+
+func (b BackupConfig) Close() {
+	b.Cli.Close()
+}
+
+func BackupContainer(b BackupConfig, ctr container.Summary) error {
+	if len(ctr.Mounts) == 0 {
+		log.Printf("no mounts found for %s\n", ctr.ID)
+
+		return nil
+	}
+
+	log.Printf("stopping container: %s\n", ctr.ID)
+
+	_, stop_err := b.Cli.ContainerPause(b.Context, ctr.ID, client.ContainerPauseOptions{})
+
+	if stop_err != nil {
+		return stop_err
+	}
+
+	// Backup itself
+	for _, mount := range ctr.Mounts {
+		if mount.RW {
+			log.Println(mount)
+		}
+	}
+
+	log.Printf("starting container: %s", ctr.ID)
+
+	_, start_err := b.Cli.ContainerUnpause(b.Context, ctr.ID, client.ContainerUnpauseOptions{})
+
+	if start_err != nil {
+		return start_err
+	}
+
+	return nil
 }
 
 func main() {
@@ -33,34 +103,19 @@ func main() {
 
 	bk_config := BackupConfig{}.Create()
 
-	log.Println("Config File: ", os.Args[1])
-	log.Println("Backup Path: ", bk_config.Path)
-	log.Println("Containers: ", bk_config.Containers)
+	defer bk_config.Close()
 
-	cli, err := client.New(
-		client.FromEnv,
-		client.WithUserAgent("docker-backup/0.1.0"),
-	)
+	log.Println("config file: ", os.Args[1])
+	log.Println("backup path: ", bk_config.Path)
+	log.Println("containers: ", bk_config.Containers)
 
-	if err != nil {
-		log.Fatalf("failed to initialize docker client: %v", err)
-	}
+	container_list := bk_config.GetContainers()
 
-	defer cli.Close()
+	for _, ctr := range container_list.Items {
+		err := BackupContainer(bk_config, ctr)
 
-	filters := make(client.Filters).Add("name", bk_config.Containers...)
-
-	result, err := cli.ContainerList(context.Background(), client.ContainerListOptions{
-		All: true,
-		Filters: filters,
-	})
-
-	if err != nil {
-		log.Fatalln(err)
-	}
-
-	log.Printf("%s  %-22s  %s\n", "ID", "STATUS", "IMAGE")
-	for _, ctr := range result.Items {
-		log.Printf("%s  %-22s  %s\n", ctr.ID, ctr.Status, ctr.Image)
+		if err != nil {
+			log.Fatalf("failed backup for container [%s]: %v\n", ctr.ID, err)
+		}
 	}
 }
