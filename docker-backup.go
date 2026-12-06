@@ -6,17 +6,29 @@ import (
 	"log"
 	"os"
 	"strings"
+	"strconv"
 	"time"
 
 	"github.com/walle/targz"
 	"github.com/joho/godotenv"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
 type BackupConfig struct {
 	Path string
 	Containers []string
+
+	S3Enable bool
+	S3Path string
+	S3Bucket string
+
+	S3Client s3.Client
 
 	Cli client.APIClient
 	Context context.Context
@@ -31,6 +43,7 @@ func (b BackupConfig) Create() BackupConfig {
 	b.Containers = strings.Split(os.Getenv("CONTAINER_LIST"), ",")
 	b.Context = context.Background()
 
+	// Docker Configuration
 	cli, err := client.New(
 		client.FromEnv,
 		client.WithUserAgent("docker-backup/0.1.0"),
@@ -41,6 +54,38 @@ func (b BackupConfig) Create() BackupConfig {
 	}
 
 	b.Cli = cli
+
+	// S3 Configuraiton
+	b.S3Enable, _ = strconv.ParseBool(os.Getenv("S3_ENABLED"))
+
+	if b.S3Enable == true {
+
+		region := os.Getenv("S3_REGION")
+		accessKey := os.Getenv("S3_KEY")
+		secretKey := os.Getenv("S3_SECRET_KEY")
+
+		b.S3Bucket = os.Getenv("S3_BUCKET")
+		b.S3Path = os.Getenv("S3_PATH")
+
+		endpointURL := os.Getenv("S3_ENDPOINT")
+
+		cfg, err := config.LoadDefaultConfig(
+			b.Context,
+			config.WithRegion(region),
+			config.WithCredentialsProvider(
+				credentials.NewStaticCredentialsProvider(accessKey, secretKey, ""),
+			),
+		)
+		if err != nil {
+			log.Fatalf("failed to create s3client config: %v", err)
+		}
+
+		b.S3Client = *s3.NewFromConfig(cfg, func(o *s3.Options) {
+			o.BaseEndpoint = aws.String(endpointURL)
+			o.UsePathStyle = true
+		})
+
+	}
 
 	return b
 }
@@ -61,6 +106,26 @@ func (b BackupConfig) GetContainers() client.ContainerListResult {
 	return result
 }
 
+func (b BackupConfig) UploadFile(src, dest string) error {
+	file, err := os.Open(src)
+
+	if err != nil {
+		log.Printf("can't read backup: file: %s, error: %v\n", src, err)
+	} else {
+		defer file.Close()
+
+		log.Printf("uploading to S3: file: %s, key: %s\n", src, dest)
+		_, err = b.S3Client.PutObject(b.Context, &s3.PutObjectInput{
+			Bucket: aws.String(b.S3Bucket),
+			Key:    aws.String(dest),
+			Body:   file,
+			ContentType: aws.String("application/gzip"),
+		})
+	}
+
+	return err
+}
+
 func (b BackupConfig) Close() {
 	b.Cli.Close()
 }
@@ -79,14 +144,19 @@ func BackupContainer(b BackupConfig, ctr container.Summary) error {
 	for _, mount := range ctr.Mounts {
 		if mount.RW {
 			file_name := fmt.Sprintf("%s-%s.tar.gz", time.Now().Format("2006-02-01"), mount.Name)
-			target_file := fmt.Sprintf("%s/%s/%s", b.Path, ctr.Names[0], file_name)
+			target_file := fmt.Sprintf("%s%s/%s", b.Path, ctr.Names[0], file_name)
 
-			log.Printf("creating backup: container: %s, volume: %s, source_path: %s, target: %s\n", ctr.Names[0], mount.Name, mount.Source, target_file)
+			log.Printf("creating backup: container: %s, volume: %s, source_path: %s, dest_file: %s\n", ctr.Names[0], mount.Name, mount.Source, target_file)
 
 			err := targz.Compress(mount.Source, target_file)
 
 			if err != nil {
 				log.Printf("failed to create backup: %v\n", err)
+			}
+
+			if b.S3Enable {
+				bucket_key := fmt.Sprintf("%s%s/%s", b.S3Path, ctr.Names[0], file_name)
+				b.UploadFile(target_file, bucket_key)
 			}
 		}
 	}
@@ -96,7 +166,7 @@ func BackupContainer(b BackupConfig, ctr container.Summary) error {
 	_, start_err := b.Cli.ContainerUnpause(b.Context, ctr.ID, client.ContainerUnpauseOptions{})
 
 	if start_err != nil {
-		return start_err
+		b.Cli.ContainerStart(b.Context, ctr.ID, client.ContainerStartOptions{})
 	}
 
 	return nil
