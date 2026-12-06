@@ -40,7 +40,7 @@ func (b BackupConfig) Create() BackupConfig {
 	}
 
 	b.Path = os.Getenv("BACKUP_PATH")
-	b.Containers = strings.Split(os.Getenv("CONTAINER_LIST"), ",")
+	b.Containers = strings.Split(os.Getenv("CONTAINER_LIST"), " ")
 	b.Context = context.Background()
 
 	// Docker Configuration
