@@ -1,11 +1,13 @@
 package main
 
 import (
-	"os"
+	"context"
 	"log"
+	"os"
 	"strings"
 
 	"github.com/joho/godotenv"
+	"github.com/moby/moby/client"
 )
 
 type BackupConfig struct {
@@ -34,4 +36,31 @@ func main() {
 	log.Println("Config File: ", os.Args[1])
 	log.Println("Backup Path: ", bk_config.Path)
 	log.Println("Containers: ", bk_config.Containers)
+
+	cli, err := client.New(
+		client.FromEnv,
+		client.WithUserAgent("docker-backup/0.1.0"),
+	)
+
+	if err != nil {
+		log.Fatalf("failed to initialize docker client: %v", err)
+	}
+
+	defer cli.Close()
+
+	filters := make(client.Filters).Add("name", bk_config.Containers...)
+
+	result, err := cli.ContainerList(context.Background(), client.ContainerListOptions{
+		All: true,
+		Filters: filters,
+	})
+
+	if err != nil {
+		log.Fatalln(err)
+	}
+
+	log.Printf("%s  %-22s  %s\n", "ID", "STATUS", "IMAGE")
+	for _, ctr := range result.Items {
+		log.Printf("%s  %-22s  %s\n", ctr.ID, ctr.Status, ctr.Image)
+	}
 }
