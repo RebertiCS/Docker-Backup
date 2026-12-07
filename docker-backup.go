@@ -124,7 +124,7 @@ func (b BackupConfig) UploadFile(src, dest string) error {
 			Bucket: aws.String(b.S3Bucket),
 			Key:    aws.String(dest),
 			Body:   file,
-			ContentType: aws.String("application/tar-xz"),
+			ContentType: aws.String("application/x-xz"),
 		})
 	}
 
